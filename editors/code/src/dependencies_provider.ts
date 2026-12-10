@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import * as fspath from "path";
 import * as fs from "fs";
-import type { CtxInit } from "./ctx";
+import type { Ctx } from "./ctx";
 import * as ra from "./lsp_ext";
 import type { FetchDependencyListResult } from "./lsp_ext";
 import { unwrapUndefinable } from "./util";
@@ -10,9 +10,9 @@ export class RustDependenciesProvider implements vscode.TreeDataProvider<
     Dependency | DependencyFile
 > {
     dependenciesMap: { [id: string]: Dependency | DependencyFile };
-    ctx: CtxInit;
+    ctx: Ctx;
 
-    constructor(ctx: CtxInit) {
+    constructor(ctx: Ctx) {
         this.dependenciesMap = {};
         this.ctx = ctx;
     }
@@ -85,7 +85,12 @@ export class RustDependenciesProvider implements vscode.TreeDataProvider<
     }
 
     private async getRootDependencies(): Promise<Dependency[]> {
-        const dependenciesResult: FetchDependencyListResult = await this.ctx.client.sendRequest(
+        const client = this.ctx.client;
+        if (!client) {
+            // The server is stopped; the tree is filled again once it is running.
+            return [];
+        }
+        const dependenciesResult: FetchDependencyListResult = await client.sendRequest(
             ra.fetchDependencyList,
             {},
         );

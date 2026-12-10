@@ -297,48 +297,53 @@ export class Ctx implements RustAnalyzerExtensionApi {
             prepareTestExplorer(this, this.testController, client);
         }
         if (this.config.showDependenciesExplorer) {
-            this.prepareTreeDependenciesView(client);
+            this.prepareTreeDependenciesView();
         }
         if (this.config.showSyntaxTree) {
-            this.prepareSyntaxTreeView(client);
+            this.prepareSyntaxTreeView();
         }
     }
 
-    private prepareTreeDependenciesView(client: lc.LanguageClient) {
-        const ctxInit: CtxInit = {
-            ...this,
-            client: client,
-        };
-        this._dependenciesProvider = new RustDependenciesProvider(ctxInit);
+    private prepareTreeDependenciesView() {
+        // The view is kept across server restarts: its provider reads the current client from
+        // `this`, so creating it again on every start would only add views and listeners.
+        if (this._dependencyTreeView) {
+            return;
+        }
+        this._dependenciesProvider = new RustDependenciesProvider(this);
         this._dependencyTreeView = vscode.window.createTreeView("rustDependencies", {
             treeDataProvider: this._dependenciesProvider,
             showCollapseAll: true,
         });
 
         this.pushExtCleanup(this._dependencyTreeView);
-        vscode.window.onDidChangeActiveTextEditor(async (e) => {
-            // we should skip documents that belong to the current workspace
-            if (this.shouldRevealDependency(e)) {
-                try {
-                    await execRevealDependency(e);
-                } catch (reason) {
-                    await vscode.window.showErrorMessage(`Dependency error: ${reason}`);
-                }
-            }
-        });
-
-        this.dependencyTreeView?.onDidChangeVisibility(async (e) => {
-            if (e.visible) {
-                const activeEditor = vscode.window.activeTextEditor;
-                if (this.shouldRevealDependency(activeEditor)) {
+        this.pushExtCleanup(
+            vscode.window.onDidChangeActiveTextEditor(async (e) => {
+                // we should skip documents that belong to the current workspace
+                if (this.shouldRevealDependency(e)) {
                     try {
-                        await execRevealDependency(activeEditor);
+                        await execRevealDependency(e);
                     } catch (reason) {
                         await vscode.window.showErrorMessage(`Dependency error: ${reason}`);
                     }
                 }
-            }
-        });
+            }),
+        );
+
+        this.pushExtCleanup(
+            this._dependencyTreeView.onDidChangeVisibility(async (e) => {
+                if (e.visible) {
+                    const activeEditor = vscode.window.activeTextEditor;
+                    if (this.shouldRevealDependency(activeEditor)) {
+                        try {
+                            await execRevealDependency(activeEditor);
+                        } catch (reason) {
+                            await vscode.window.showErrorMessage(`Dependency error: ${reason}`);
+                        }
+                    }
+                }
+            }),
+        );
     }
 
     private shouldRevealDependency(e: vscode.TextEditor | undefined): e is RustEditor {
@@ -350,12 +355,13 @@ export class Ctx implements RustAnalyzerExtensionApi {
         );
     }
 
-    private prepareSyntaxTreeView(client: lc.LanguageClient) {
-        const ctxInit: CtxInit = {
-            ...this,
-            client: client,
-        };
-        this._syntaxTreeProvider = new SyntaxTreeProvider(ctxInit);
+    private prepareSyntaxTreeView() {
+        // The view is kept across server restarts: its provider reads the current client from
+        // `this`, so creating it again on every start would only add views and listeners.
+        if (this._syntaxTreeView) {
+            return;
+        }
+        this._syntaxTreeProvider = new SyntaxTreeProvider(this);
         this._syntaxTreeView = vscode.window.createTreeView("rustSyntaxTree", {
             treeDataProvider: this._syntaxTreeProvider,
             showCollapseAll: true,
@@ -363,46 +369,54 @@ export class Ctx implements RustAnalyzerExtensionApi {
 
         this.pushExtCleanup(this._syntaxTreeView);
 
-        vscode.window.onDidChangeActiveTextEditor(async () => {
-            if (this.syntaxTreeView?.visible) {
-                await this.syntaxTreeProvider?.refresh();
-            }
-        });
+        this.pushExtCleanup(
+            vscode.window.onDidChangeActiveTextEditor(async () => {
+                if (this.syntaxTreeView?.visible) {
+                    await this.syntaxTreeProvider?.refresh();
+                }
+            }),
+        );
 
-        vscode.workspace.onDidChangeTextDocument(async (e) => {
-            if (
-                vscode.window.activeTextEditor?.document !== e.document ||
-                e.contentChanges.length === 0
-            ) {
-                return;
-            }
+        this.pushExtCleanup(
+            vscode.workspace.onDidChangeTextDocument(async (e) => {
+                if (
+                    vscode.window.activeTextEditor?.document !== e.document ||
+                    e.contentChanges.length === 0
+                ) {
+                    return;
+                }
 
-            if (this.syntaxTreeView?.visible) {
-                await this.syntaxTreeProvider?.refresh();
-            }
-        });
+                if (this.syntaxTreeView?.visible) {
+                    await this.syntaxTreeProvider?.refresh();
+                }
+            }),
+        );
 
-        vscode.window.onDidChangeTextEditorSelection(async (e) => {
-            if (!this.syntaxTreeView?.visible || !isRustEditor(e.textEditor)) {
-                return;
-            }
+        this.pushExtCleanup(
+            vscode.window.onDidChangeTextEditorSelection(async (e) => {
+                if (!this.syntaxTreeView?.visible || !isRustEditor(e.textEditor)) {
+                    return;
+                }
 
-            const selection = e.selections[0];
-            if (selection === undefined) {
-                return;
-            }
+                const selection = e.selections[0];
+                if (selection === undefined) {
+                    return;
+                }
 
-            const result = this.syntaxTreeProvider?.getElementByRange(selection);
-            if (result !== undefined) {
-                await this.syntaxTreeView?.reveal(result);
-            }
-        });
+                const result = this.syntaxTreeProvider?.getElementByRange(selection);
+                if (result !== undefined) {
+                    await this.syntaxTreeView?.reveal(result);
+                }
+            }),
+        );
 
-        this._syntaxTreeView.onDidChangeVisibility(async (e) => {
-            if (e.visible) {
-                await this.syntaxTreeProvider?.refresh();
-            }
-        });
+        this.pushExtCleanup(
+            this._syntaxTreeView.onDidChangeVisibility(async (e) => {
+                if (e.visible) {
+                    await this.syntaxTreeProvider?.refresh();
+                }
+            }),
+        );
     }
 
     async restart() {
