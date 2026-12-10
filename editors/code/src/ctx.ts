@@ -351,10 +351,8 @@ export class Ctx implements RustAnalyzerExtensionApi {
     }
 
     private prepareSyntaxTreeView(client: lc.LanguageClient) {
-        const ctxInit: CtxInit = {
-            ...this,
-            client: client,
-        };
+        // A copy of `this` would also copy the previous provider, and with it the previous client.
+        const ctxInit = Object.create(this, { client: { value: client } }) as CtxInit;
         this._syntaxTreeProvider = new SyntaxTreeProvider(ctxInit);
         this._syntaxTreeView = vscode.window.createTreeView("rustSyntaxTree", {
             treeDataProvider: this._syntaxTreeProvider,
