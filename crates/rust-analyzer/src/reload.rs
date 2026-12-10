@@ -44,6 +44,11 @@ use crate::{
 };
 use tracing::{debug, info};
 
+const WATCHED_FILES_METHOD: &str = "workspace/didChangeWatchedFiles";
+/// The two ids that the `workspace/didChangeWatchedFiles` registration alternates between.
+const WATCHED_FILES_ID: &str = "workspace/didChangeWatchedFiles";
+const WATCHED_FILES_ID_ALT: &str = "workspace/didChangeWatchedFiles/2";
+
 #[derive(Debug)]
 pub(crate) enum ProjectWorkspaceProgress {
     Begin,
@@ -642,29 +647,34 @@ impl GlobalState {
             let registration_options =
                 lsp_types::DidChangeWatchedFilesRegistrationOptions { watchers };
             // Registering the same id again does not replace the previous registration in
-            // every client: vscode-languageclient keeps the old file watchers running and
-            // never disposes them. So remove the previous registration first.
-            if self.watched_files_registered {
-                self.send_request::<lsp_types::UnregistrationRequest>(
-                    lsp_types::UnregistrationParams {
-                        unregisterations: vec![lsp_types::Unregistration {
-                            id: "workspace/didChangeWatchedFiles".to_owned(),
-                            method: "workspace/didChangeWatchedFiles".to_owned(),
-                        }],
-                    },
-                    |_, _| (),
-                );
-            }
-            self.watched_files_registered = true;
+            // every client: vscode-languageclient before 11.0.0 keeps the old file watchers
+            // running and never disposes them. So register under the other of two ids and
+            // then remove the previous registration. The requests use different ids, so the
+            // client may handle them in either order, and it never has no watchers in between.
+            let id = match self.watched_files_registration {
+                Some(WATCHED_FILES_ID) => WATCHED_FILES_ID_ALT,
+                _ => WATCHED_FILES_ID,
+            };
             let registration = lsp_types::Registration {
-                id: "workspace/didChangeWatchedFiles".to_owned(),
-                method: "workspace/didChangeWatchedFiles".to_owned(),
+                id: id.to_owned(),
+                method: WATCHED_FILES_METHOD.to_owned(),
                 register_options: Some(serde_json::to_value(registration_options).unwrap()),
             };
             self.send_request::<lsp_types::RegistrationRequest>(
                 lsp_types::RegistrationParams { registrations: vec![registration] },
                 |_, _| (),
             );
+            if let Some(previous) = self.watched_files_registration.replace(id) {
+                self.send_request::<lsp_types::UnregistrationRequest>(
+                    lsp_types::UnregistrationParams {
+                        unregisterations: vec![lsp_types::Unregistration {
+                            id: previous.to_owned(),
+                            method: WATCHED_FILES_METHOD.to_owned(),
+                        }],
+                    },
+                    |_, _| (),
+                );
+            }
         }
 
         let files_config = self.config.files();

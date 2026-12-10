@@ -222,7 +222,7 @@ use dependency2::Spam;
 }
 
 #[test]
-fn reregistering_watched_files_unregisters_the_previous_registration() {
+fn reregistering_watched_files_replaces_the_previous_registration() {
     if skip_slow_tests() {
         return;
     }
@@ -249,21 +249,35 @@ pub fn foo() {}
     .server()
     .wait_until_workspace_is_loaded();
 
-    let is_watched_files = |params: &serde_json::Value, key: &str| {
-        params[key][0]["id"] == "workspace/didChangeWatchedFiles"
-    };
-    let registrations = server
-        .requests_from_server("client/registerCapability")
+    // Each registration after the first uses the other id, and only then is the previous one
+    // removed, so the client is never left without watchers whatever order it handles them in.
+    let method = "workspace/didChangeWatchedFiles";
+    let requests: Vec<(String, String)> = server
+        .requests_from_server()
         .into_iter()
-        .filter(|req| is_watched_files(&req.params, "registrations"))
-        .count();
-    let unregistrations = server
-        .requests_from_server("client/unregisterCapability")
-        .into_iter()
-        .filter(|req| is_watched_files(&req.params, "unregisterations"))
-        .count();
+        .filter_map(|req| {
+            let key = match req.method.as_str() {
+                "client/registerCapability" => "registrations",
+                "client/unregisterCapability" => "unregisterations",
+                _ => return None,
+            };
+            let entries = req.params[key].as_array().unwrap();
+            assert_eq!(entries.len(), 1);
+            (entries[0]["method"] == method)
+                .then(|| (req.method.clone(), entries[0]["id"].as_str().unwrap().to_owned()))
+        })
+        .collect();
+    let registrations =
+        requests.iter().filter(|(kind, _)| kind == "client/registerCapability").count();
     assert!(registrations > 1, "expected the workspace to be switched more than once");
-    assert_eq!(unregistrations, registrations - 1);
+
+    let ids = ["workspace/didChangeWatchedFiles", "workspace/didChangeWatchedFiles/2"];
+    let mut expected = vec![("client/registerCapability".to_owned(), ids[0].to_owned())];
+    for i in 1..registrations {
+        expected.push(("client/registerCapability".to_owned(), ids[i % 2].to_owned()));
+        expected.push(("client/unregisterCapability".to_owned(), ids[(i - 1) % 2].to_owned()));
+    }
+    assert_eq!(requests, expected);
 }
 
 #[test]

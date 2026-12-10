@@ -483,13 +483,13 @@ impl Server {
         }
     }
 
-    /// Requests with the given method that the server has sent to the client so far.
-    pub(crate) fn requests_from_server(&self, method: &str) -> Vec<lsp_server::Request> {
+    /// The requests that the test client has received from the server so far, in order.
+    pub(crate) fn requests_from_server(&self) -> Vec<lsp_server::Request> {
         self.messages
             .borrow()
             .iter()
             .filter_map(|msg| match msg {
-                Message::Request(req) if req.method == method => Some(req.clone()),
+                Message::Request(req) => Some(req.clone()),
                 _ => None,
             })
             .collect()
