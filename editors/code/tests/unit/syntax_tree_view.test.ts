@@ -8,6 +8,7 @@ import type { Context } from ".";
 type FakeCtx = {
     _client: lc.LanguageClient | undefined;
     prepareSyntaxTreeView(): void;
+    disposeClient(): Promise<void>;
     syntaxTreeProvider: SyntaxTreeProvider | undefined;
     syntaxTreeView: unknown;
 };
@@ -30,12 +31,28 @@ export async function getTests(ctx: Context) {
             const extCleanup: Disposable[] = [];
             const clientCleanup: Disposable[] = [];
             const fakeCtx = createFakeCtx(extCleanup, clientCleanup);
+            let disposed = 0;
             try {
                 fakeCtx.prepareSyntaxTreeView();
                 const view = fakeCtx.syntaxTreeView;
                 const provider = fakeCtx.syntaxTreeProvider;
-                // Every server start calls this again.
+                const count = extCleanup.length;
+                for (const d of extCleanup) {
+                    const dispose = d.dispose.bind(d);
+                    d.dispose = () => {
+                        disposed += 1;
+                        return dispose();
+                    };
+                }
+
+                // Stop the server as a restart does, then start it again.
+                fakeCtx._client = { dispose: async () => {} } as unknown as lc.LanguageClient;
+                await fakeCtx.disposeClient();
+                assert.equal(fakeCtx._client, undefined);
                 fakeCtx.prepareSyntaxTreeView();
+
+                assert.equal(extCleanup.length, count);
+                assert.equal(disposed, 0);
 
                 // The tree view and its four listeners, registered once and owned by the extension.
                 assert.equal(extCleanup.length, 5);
