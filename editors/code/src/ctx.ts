@@ -315,30 +315,35 @@ export class Ctx implements RustAnalyzerExtensionApi {
             showCollapseAll: true,
         });
 
-        this.pushExtCleanup(this._dependencyTreeView);
-        vscode.window.onDidChangeActiveTextEditor(async (e) => {
-            // we should skip documents that belong to the current workspace
-            if (this.shouldRevealDependency(e)) {
-                try {
-                    await execRevealDependency(e);
-                } catch (reason) {
-                    await vscode.window.showErrorMessage(`Dependency error: ${reason}`);
-                }
-            }
-        });
-
-        this.dependencyTreeView?.onDidChangeVisibility(async (e) => {
-            if (e.visible) {
-                const activeEditor = vscode.window.activeTextEditor;
-                if (this.shouldRevealDependency(activeEditor)) {
+        // The tree view and listeners capture this client, so remove them with the client.
+        this.pushClientCleanup(this._dependencyTreeView);
+        this.pushClientCleanup(
+            vscode.window.onDidChangeActiveTextEditor(async (e) => {
+                // we should skip documents that belong to the current workspace
+                if (this.shouldRevealDependency(e)) {
                     try {
-                        await execRevealDependency(activeEditor);
+                        await execRevealDependency(e);
                     } catch (reason) {
                         await vscode.window.showErrorMessage(`Dependency error: ${reason}`);
                     }
                 }
-            }
-        });
+            }),
+        );
+
+        this.pushClientCleanup(
+            this._dependencyTreeView.onDidChangeVisibility(async (e) => {
+                if (e.visible) {
+                    const activeEditor = vscode.window.activeTextEditor;
+                    if (this.shouldRevealDependency(activeEditor)) {
+                        try {
+                            await execRevealDependency(activeEditor);
+                        } catch (reason) {
+                            await vscode.window.showErrorMessage(`Dependency error: ${reason}`);
+                        }
+                    }
+                }
+            }),
+        );
     }
 
     private shouldRevealDependency(e: vscode.TextEditor | undefined): e is RustEditor {
