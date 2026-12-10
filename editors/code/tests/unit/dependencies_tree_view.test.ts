@@ -5,51 +5,76 @@ import { Ctx, type Disposable } from "../../src/ctx";
 import type { RustDependenciesProvider } from "../../src/dependencies_provider";
 import type { Context } from ".";
 
+type FakeCtx = {
+    _client: lc.LanguageClient | undefined;
+    prepareTreeDependenciesView(): void;
+    dependenciesProvider: RustDependenciesProvider | undefined;
+    dependencyTreeView: unknown;
+};
+
+function createFakeCtx(extCleanup: Disposable[], clientCleanup: Disposable[]): FakeCtx {
+    return Object.assign(Object.create(Ctx.prototype), {
+        _client: undefined,
+        pushExtCleanup(d: Disposable) {
+            extCleanup.push(d);
+        },
+        pushClientCleanup(d: Disposable) {
+            clientCleanup.push(d);
+        },
+    }) as FakeCtx;
+}
+
 export async function getTests(ctx: Context) {
     await ctx.suite("Dependencies tree view", (suite) => {
-        suite.addTest("is removed with the client", async () => {
+        suite.addTest("is created once and kept across server restarts", async () => {
             const extCleanup: Disposable[] = [];
             const clientCleanup: Disposable[] = [];
-            const fakeCtx = Object.assign(Object.create(Ctx.prototype), {
-                pushExtCleanup(d: Disposable) {
-                    extCleanup.push(d);
-                },
-                pushClientCleanup(d: Disposable) {
-                    clientCleanup.push(d);
-                },
-            }) as { prepareTreeDependenciesView(client: lc.LanguageClient): void };
-            const client = {} as lc.LanguageClient;
+            const fakeCtx = createFakeCtx(extCleanup, clientCleanup);
+            try {
+                fakeCtx.prepareTreeDependenciesView();
+                const view = fakeCtx.dependencyTreeView;
+                const provider = fakeCtx.dependenciesProvider;
+                // Every server start calls this again.
+                fakeCtx.prepareTreeDependenciesView();
 
-            fakeCtx.prepareTreeDependenciesView(client);
-
-            // The tree view and its two listeners capture the client.
-            assert.equal(extCleanup.length, 0);
-            assert.equal(clientCleanup.length, 3);
-            clientCleanup.forEach((d) => d.dispose());
+                // The tree view and its two listeners, registered once and owned by the extension.
+                assert.equal(extCleanup.length, 3);
+                assert.equal(clientCleanup.length, 0);
+                assert.equal(fakeCtx.dependencyTreeView, view);
+                assert.equal(fakeCtx.dependenciesProvider, provider);
+            } finally {
+                extCleanup.forEach((d) => d.dispose());
+            }
         });
 
-        suite.addTest("does not keep the previous provider", async () => {
-            const clientCleanup: Disposable[] = [];
-            const fakeCtx = Object.assign(Object.create(Ctx.prototype), {
-                pushClientCleanup(d: Disposable) {
-                    clientCleanup.push(d);
-                },
-            }) as {
-                prepareTreeDependenciesView(client: lc.LanguageClient): void;
-                dependenciesProvider: RustDependenciesProvider | undefined;
-            };
-            const secondClient = {} as lc.LanguageClient;
+        suite.addTest("reads the current client", async () => {
+            const extCleanup: Disposable[] = [];
+            const fakeCtx = createFakeCtx(extCleanup, []);
+            try {
+                fakeCtx.prepareTreeDependenciesView();
+                const provider = fakeCtx.dependenciesProvider!;
+                const getRootDependencies = () =>
+                    (
+                        provider as unknown as { getRootDependencies(): Promise<unknown[]> }
+                    ).getRootDependencies();
 
-            fakeCtx.prepareTreeDependenciesView({} as lc.LanguageClient);
-            const first = fakeCtx.dependenciesProvider;
-            clientCleanup.splice(0).forEach((d) => d.dispose());
-            fakeCtx.prepareTreeDependenciesView(secondClient);
-            const second = fakeCtx.dependenciesProvider;
+                // The provider does not hold a client of its own.
+                assert.equal(provider.ctx, fakeCtx);
+                assert.deepEqual(await getRootDependencies(), []);
 
-            assert.equal(second?.ctx.client, secondClient);
-            const secondCtx = second?.ctx as unknown as { _dependenciesProvider: unknown };
-            assert.notEqual(secondCtx._dependenciesProvider, first);
-            clientCleanup.forEach((d) => d.dispose());
+                fakeCtx._client = {
+                    sendRequest: async () => ({
+                        crates: [{ name: "serde", version: "1.0.0", path: "file:///serde" }],
+                    }),
+                } as unknown as lc.LanguageClient;
+                const roots = (await getRootDependencies()) as { label: string }[];
+                assert.deepEqual(
+                    roots.map((dep) => dep.label),
+                    ["serde"],
+                );
+            } finally {
+                extCleanup.forEach((d) => d.dispose());
+            }
         });
     });
 }

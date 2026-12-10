@@ -5,51 +5,64 @@ import { Ctx, type Disposable } from "../../src/ctx";
 import type { SyntaxTreeProvider } from "../../src/syntax_tree_provider";
 import type { Context } from ".";
 
+type FakeCtx = {
+    _client: lc.LanguageClient | undefined;
+    prepareSyntaxTreeView(): void;
+    syntaxTreeProvider: SyntaxTreeProvider | undefined;
+    syntaxTreeView: unknown;
+};
+
+function createFakeCtx(extCleanup: Disposable[], clientCleanup: Disposable[]): FakeCtx {
+    return Object.assign(Object.create(Ctx.prototype), {
+        _client: undefined,
+        pushExtCleanup(d: Disposable) {
+            extCleanup.push(d);
+        },
+        pushClientCleanup(d: Disposable) {
+            clientCleanup.push(d);
+        },
+    }) as FakeCtx;
+}
+
 export async function getTests(ctx: Context) {
     await ctx.suite("Syntax tree view", (suite) => {
-        suite.addTest("is removed with the client", async () => {
+        suite.addTest("is created once and kept across server restarts", async () => {
             const extCleanup: Disposable[] = [];
             const clientCleanup: Disposable[] = [];
-            const fakeCtx = Object.assign(Object.create(Ctx.prototype), {
-                pushExtCleanup(d: Disposable) {
-                    extCleanup.push(d);
-                },
-                pushClientCleanup(d: Disposable) {
-                    clientCleanup.push(d);
-                },
-            }) as { prepareSyntaxTreeView(client: lc.LanguageClient): void };
-            const client = {} as lc.LanguageClient;
+            const fakeCtx = createFakeCtx(extCleanup, clientCleanup);
+            try {
+                fakeCtx.prepareSyntaxTreeView();
+                const view = fakeCtx.syntaxTreeView;
+                const provider = fakeCtx.syntaxTreeProvider;
+                // Every server start calls this again.
+                fakeCtx.prepareSyntaxTreeView();
 
-            fakeCtx.prepareSyntaxTreeView(client);
-
-            // The tree view and its four listeners capture the client.
-            assert.equal(extCleanup.length, 0);
-            assert.equal(clientCleanup.length, 5);
-            clientCleanup.forEach((d) => d.dispose());
+                // The tree view and its four listeners, registered once and owned by the extension.
+                assert.equal(extCleanup.length, 5);
+                assert.equal(clientCleanup.length, 0);
+                assert.equal(fakeCtx.syntaxTreeView, view);
+                assert.equal(fakeCtx.syntaxTreeProvider, provider);
+            } finally {
+                extCleanup.forEach((d) => d.dispose());
+            }
         });
 
-        suite.addTest("does not keep the previous provider", async () => {
-            const clientCleanup: Disposable[] = [];
-            const fakeCtx = Object.assign(Object.create(Ctx.prototype), {
-                pushClientCleanup(d: Disposable) {
-                    clientCleanup.push(d);
-                },
-            }) as {
-                prepareSyntaxTreeView(client: lc.LanguageClient): void;
-                syntaxTreeProvider: SyntaxTreeProvider | undefined;
-            };
-            const secondClient = {} as lc.LanguageClient;
+        suite.addTest("keeps its tree while the server is stopped", async () => {
+            const extCleanup: Disposable[] = [];
+            const fakeCtx = createFakeCtx(extCleanup, []);
+            try {
+                fakeCtx.prepareSyntaxTreeView();
+                const provider = fakeCtx.syntaxTreeProvider!;
+                const root = { type: "Node", kind: "SOURCE_FILE", children: [] };
+                provider.root = root as unknown as typeof provider.root;
 
-            fakeCtx.prepareSyntaxTreeView({} as lc.LanguageClient);
-            const first = fakeCtx.syntaxTreeProvider;
-            clientCleanup.splice(0).forEach((d) => d.dispose());
-            fakeCtx.prepareSyntaxTreeView(secondClient);
-            const second = fakeCtx.syntaxTreeProvider;
-
-            assert.equal(second?.ctx.client, secondClient);
-            const secondCtx = second?.ctx as unknown as { _syntaxTreeProvider: unknown };
-            assert.notEqual(secondCtx._syntaxTreeProvider, first);
-            clientCleanup.forEach((d) => d.dispose());
+                // The provider does not hold a client of its own.
+                assert.equal(provider.ctx, fakeCtx);
+                await provider.refresh();
+                assert.equal(provider.root, root);
+            } finally {
+                extCleanup.forEach((d) => d.dispose());
+            }
         });
     });
 }

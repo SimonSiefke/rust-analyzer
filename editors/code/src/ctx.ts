@@ -297,25 +297,27 @@ export class Ctx implements RustAnalyzerExtensionApi {
             prepareTestExplorer(this, this.testController, client);
         }
         if (this.config.showDependenciesExplorer) {
-            this.prepareTreeDependenciesView(client);
+            this.prepareTreeDependenciesView();
         }
         if (this.config.showSyntaxTree) {
-            this.prepareSyntaxTreeView(client);
+            this.prepareSyntaxTreeView();
         }
     }
 
-    private prepareTreeDependenciesView(client: lc.LanguageClient) {
-        // A copy of `this` would also copy the previous provider, and with it the previous client.
-        const ctxInit = Object.create(this, { client: { value: client } }) as CtxInit;
-        this._dependenciesProvider = new RustDependenciesProvider(ctxInit);
+    private prepareTreeDependenciesView() {
+        // The view is kept across server restarts: its provider reads the current client from
+        // `this`, so creating it again on every start would only add views and listeners.
+        if (this._dependencyTreeView) {
+            return;
+        }
+        this._dependenciesProvider = new RustDependenciesProvider(this);
         this._dependencyTreeView = vscode.window.createTreeView("rustDependencies", {
             treeDataProvider: this._dependenciesProvider,
             showCollapseAll: true,
         });
 
-        // The tree view and listeners capture this client, so remove them with the client.
-        this.pushClientCleanup(this._dependencyTreeView);
-        this.pushClientCleanup(
+        this.pushExtCleanup(this._dependencyTreeView);
+        this.pushExtCleanup(
             vscode.window.onDidChangeActiveTextEditor(async (e) => {
                 // we should skip documents that belong to the current workspace
                 if (this.shouldRevealDependency(e)) {
@@ -328,7 +330,7 @@ export class Ctx implements RustAnalyzerExtensionApi {
             }),
         );
 
-        this.pushClientCleanup(
+        this.pushExtCleanup(
             this._dependencyTreeView.onDidChangeVisibility(async (e) => {
                 if (e.visible) {
                     const activeEditor = vscode.window.activeTextEditor;
@@ -353,19 +355,21 @@ export class Ctx implements RustAnalyzerExtensionApi {
         );
     }
 
-    private prepareSyntaxTreeView(client: lc.LanguageClient) {
-        // A copy of `this` would also copy the previous provider, and with it the previous client.
-        const ctxInit = Object.create(this, { client: { value: client } }) as CtxInit;
-        this._syntaxTreeProvider = new SyntaxTreeProvider(ctxInit);
+    private prepareSyntaxTreeView() {
+        // The view is kept across server restarts: its provider reads the current client from
+        // `this`, so creating it again on every start would only add views and listeners.
+        if (this._syntaxTreeView) {
+            return;
+        }
+        this._syntaxTreeProvider = new SyntaxTreeProvider(this);
         this._syntaxTreeView = vscode.window.createTreeView("rustSyntaxTree", {
             treeDataProvider: this._syntaxTreeProvider,
             showCollapseAll: true,
         });
 
-        // The tree view and listeners capture this client, so remove them with the client.
-        this.pushClientCleanup(this._syntaxTreeView);
+        this.pushExtCleanup(this._syntaxTreeView);
 
-        this.pushClientCleanup(
+        this.pushExtCleanup(
             vscode.window.onDidChangeActiveTextEditor(async () => {
                 if (this.syntaxTreeView?.visible) {
                     await this.syntaxTreeProvider?.refresh();
@@ -373,7 +377,7 @@ export class Ctx implements RustAnalyzerExtensionApi {
             }),
         );
 
-        this.pushClientCleanup(
+        this.pushExtCleanup(
             vscode.workspace.onDidChangeTextDocument(async (e) => {
                 if (
                     vscode.window.activeTextEditor?.document !== e.document ||
@@ -388,7 +392,7 @@ export class Ctx implements RustAnalyzerExtensionApi {
             }),
         );
 
-        this.pushClientCleanup(
+        this.pushExtCleanup(
             vscode.window.onDidChangeTextEditorSelection(async (e) => {
                 if (!this.syntaxTreeView?.visible || !isRustEditor(e.textEditor)) {
                     return;
@@ -406,7 +410,7 @@ export class Ctx implements RustAnalyzerExtensionApi {
             }),
         );
 
-        this.pushClientCleanup(
+        this.pushExtCleanup(
             this._syntaxTreeView.onDidChangeVisibility(async (e) => {
                 if (e.visible) {
                     await this.syntaxTreeProvider?.refresh();

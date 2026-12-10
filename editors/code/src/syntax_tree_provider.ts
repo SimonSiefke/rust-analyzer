@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 
 import { isRustEditor, setContextValue } from "./util";
-import type { CtxInit } from "./ctx";
+import type { Ctx } from "./ctx";
 import * as ra from "./lsp_ext";
 
 export class SyntaxTreeProvider implements vscode.TreeDataProvider<SyntaxElement> {
@@ -11,11 +11,11 @@ export class SyntaxTreeProvider implements vscode.TreeDataProvider<SyntaxElement
     readonly onDidChangeTreeData: vscode.Event<SyntaxElement | undefined | void> =
         this._onDidChangeTreeData.event;
 
-    ctx: CtxInit;
+    ctx: Ctx;
     root: SyntaxNode | undefined;
     hideWhitespace: boolean = false;
 
-    constructor(ctx: CtxInit) {
+    constructor(ctx: Ctx) {
         this.ctx = ctx;
     }
 
@@ -69,9 +69,15 @@ export class SyntaxTreeProvider implements vscode.TreeDataProvider<SyntaxElement
     async refresh(): Promise<void> {
         const editor = vscode.window.activeTextEditor;
 
+        const client = this.ctx.client;
+        if (!client) {
+            // Keep the current tree while the server is stopped.
+            return;
+        }
+
         if (editor && isRustEditor(editor)) {
             const params = { textDocument: { uri: editor.document.uri.toString() }, range: null };
-            const fileText = await this.ctx.client.sendRequest(ra.viewSyntaxTree, params);
+            const fileText = await client.sendRequest(ra.viewSyntaxTree, params);
             this.root = JSON.parse(fileText, (_key, value: RawElement): SyntaxElement => {
                 if (value.type !== "Node" && value.type !== "Token") {
                     // This is something other than a RawElement.
