@@ -146,6 +146,8 @@ pub(crate) struct GlobalState {
     // as that handle's lifetime is the same as `GlobalState` itself.
     pub(crate) vfs_span: Option<tracing::span::EnteredSpan>,
     pub(crate) wants_to_switch: Option<Cause>,
+    /// Whether the client currently has our `workspace/didChangeWatchedFiles` registration.
+    pub(crate) watched_files_registered: bool,
 
     /// `workspaces` field stores the data we actually use, while the `OpQueue`
     /// stores the result of the last fetch.
@@ -314,6 +316,7 @@ impl GlobalState {
             vfs_span: None,
             vfs_done: true,
             wants_to_switch: None,
+            watched_files_registered: false,
 
             workspaces: Arc::from(Vec::new()),
             crate_graph_file_dependencies: FxHashSet::default(),

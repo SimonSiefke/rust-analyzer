@@ -222,6 +222,51 @@ use dependency2::Spam;
 }
 
 #[test]
+fn reregistering_watched_files_unregisters_the_previous_registration() {
+    if skip_slow_tests() {
+        return;
+    }
+
+    // The workspace is switched twice: after `cargo metadata` and after the build scripts ran.
+    let server = Project::with_fixture(
+        r#"
+//- /Cargo.toml
+[package]
+name = "foo"
+version = "0.0.0"
+
+//- /src/lib.rs
+pub fn foo() {}
+"#,
+    )
+    .with_config(serde_json::json!({
+        "cargo": {
+            "buildScripts": {
+                "enable": true
+            }
+        }
+    }))
+    .server()
+    .wait_until_workspace_is_loaded();
+
+    let is_watched_files = |params: &serde_json::Value, key: &str| {
+        params[key][0]["id"] == "workspace/didChangeWatchedFiles"
+    };
+    let registrations = server
+        .requests_from_server("client/registerCapability")
+        .into_iter()
+        .filter(|req| is_watched_files(&req.params, "registrations"))
+        .count();
+    let unregistrations = server
+        .requests_from_server("client/unregisterCapability")
+        .into_iter()
+        .filter(|req| is_watched_files(&req.params, "unregisterations"))
+        .count();
+    assert!(registrations > 1, "expected the workspace to be switched more than once");
+    assert_eq!(unregistrations, registrations - 1);
+}
+
+#[test]
 fn test_runnables_project() {
     if skip_slow_tests() {
         return;

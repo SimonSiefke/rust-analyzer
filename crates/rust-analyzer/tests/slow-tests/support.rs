@@ -374,7 +374,9 @@ impl Server {
         while let Some(msg) = self.recv().unwrap_or_else(|Timeout| panic!("timeout: {r:?}")) {
             match msg {
                 Message::Request(req) => {
-                    if req.method == "client/registerCapability" {
+                    if req.method == "client/registerCapability"
+                        || req.method == "client/unregisterCapability"
+                    {
                         let params = req.params.to_string();
                         if ["workspace/didChangeWatchedFiles", "textDocument/didSave"]
                             .into_iter()
@@ -479,6 +481,18 @@ impl Server {
                 return;
             }
         }
+    }
+
+    /// Requests with the given method that the server has sent to the client so far.
+    pub(crate) fn requests_from_server(&self, method: &str) -> Vec<lsp_server::Request> {
+        self.messages
+            .borrow()
+            .iter()
+            .filter_map(|msg| match msg {
+                Message::Request(req) if req.method == method => Some(req.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     fn wait_for_message_cond(

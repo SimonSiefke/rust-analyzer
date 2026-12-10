@@ -641,6 +641,21 @@ impl GlobalState {
 
             let registration_options =
                 lsp_types::DidChangeWatchedFilesRegistrationOptions { watchers };
+            // Registering the same id again does not replace the previous registration in
+            // every client: vscode-languageclient keeps the old file watchers running and
+            // never disposes them. So remove the previous registration first.
+            if self.watched_files_registered {
+                self.send_request::<lsp_types::UnregistrationRequest>(
+                    lsp_types::UnregistrationParams {
+                        unregisterations: vec![lsp_types::Unregistration {
+                            id: "workspace/didChangeWatchedFiles".to_owned(),
+                            method: "workspace/didChangeWatchedFiles".to_owned(),
+                        }],
+                    },
+                    |_, _| (),
+                );
+            }
+            self.watched_files_registered = true;
             let registration = lsp_types::Registration {
                 id: "workspace/didChangeWatchedFiles".to_owned(),
                 method: "workspace/didChangeWatchedFiles".to_owned(),
