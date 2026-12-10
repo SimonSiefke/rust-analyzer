@@ -361,48 +361,57 @@ export class Ctx implements RustAnalyzerExtensionApi {
             showCollapseAll: true,
         });
 
-        this.pushExtCleanup(this._syntaxTreeView);
+        // The tree view and listeners capture this client, so remove them with the client.
+        this.pushClientCleanup(this._syntaxTreeView);
 
-        vscode.window.onDidChangeActiveTextEditor(async () => {
-            if (this.syntaxTreeView?.visible) {
-                await this.syntaxTreeProvider?.refresh();
-            }
-        });
+        this.pushClientCleanup(
+            vscode.window.onDidChangeActiveTextEditor(async () => {
+                if (this.syntaxTreeView?.visible) {
+                    await this.syntaxTreeProvider?.refresh();
+                }
+            }),
+        );
 
-        vscode.workspace.onDidChangeTextDocument(async (e) => {
-            if (
-                vscode.window.activeTextEditor?.document !== e.document ||
-                e.contentChanges.length === 0
-            ) {
-                return;
-            }
+        this.pushClientCleanup(
+            vscode.workspace.onDidChangeTextDocument(async (e) => {
+                if (
+                    vscode.window.activeTextEditor?.document !== e.document ||
+                    e.contentChanges.length === 0
+                ) {
+                    return;
+                }
 
-            if (this.syntaxTreeView?.visible) {
-                await this.syntaxTreeProvider?.refresh();
-            }
-        });
+                if (this.syntaxTreeView?.visible) {
+                    await this.syntaxTreeProvider?.refresh();
+                }
+            }),
+        );
 
-        vscode.window.onDidChangeTextEditorSelection(async (e) => {
-            if (!this.syntaxTreeView?.visible || !isRustEditor(e.textEditor)) {
-                return;
-            }
+        this.pushClientCleanup(
+            vscode.window.onDidChangeTextEditorSelection(async (e) => {
+                if (!this.syntaxTreeView?.visible || !isRustEditor(e.textEditor)) {
+                    return;
+                }
 
-            const selection = e.selections[0];
-            if (selection === undefined) {
-                return;
-            }
+                const selection = e.selections[0];
+                if (selection === undefined) {
+                    return;
+                }
 
-            const result = this.syntaxTreeProvider?.getElementByRange(selection);
-            if (result !== undefined) {
-                await this.syntaxTreeView?.reveal(result);
-            }
-        });
+                const result = this.syntaxTreeProvider?.getElementByRange(selection);
+                if (result !== undefined) {
+                    await this.syntaxTreeView?.reveal(result);
+                }
+            }),
+        );
 
-        this._syntaxTreeView.onDidChangeVisibility(async (e) => {
-            if (e.visible) {
-                await this.syntaxTreeProvider?.refresh();
-            }
-        });
+        this.pushClientCleanup(
+            this._syntaxTreeView.onDidChangeVisibility(async (e) => {
+                if (e.visible) {
+                    await this.syntaxTreeProvider?.refresh();
+                }
+            }),
+        );
     }
 
     async restart() {
