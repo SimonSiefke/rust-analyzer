@@ -15,7 +15,7 @@ export const prepareTestExplorer = (
     const fileToTestMap: Map<string, vscode.TestItem[]> = new Map();
     const idToRunnableMap: Map<string, ra.Runnable> = new Map();
 
-    testController.createRunProfile(
+    const runProfile = testController.createRunProfile(
         "Run Tests",
         vscode.TestRunProfileKind.Run,
         async (request: vscode.TestRunRequest, cancelToken: vscode.CancellationToken) => {
@@ -39,7 +39,7 @@ export const prepareTestExplorer = (
         false,
     );
 
-    testController.createRunProfile(
+    const debugProfile = testController.createRunProfile(
         "Debug Tests",
         vscode.TestRunProfileKind.Debug,
         async (request: vscode.TestRunRequest) => {
@@ -59,6 +59,11 @@ export const prepareTestExplorer = (
         undefined,
         false,
     );
+
+    // The test controller lives as long as the extension, but these profiles capture this
+    // client: remove them with the client so that a restart does not add duplicates.
+    ctx.pushClientCleanup(runProfile);
+    ctx.pushClientCleanup(debugProfile);
 
     const deleteTest = (item: vscode.TestItem, parentList: vscode.TestItemCollection) => {
         parentList.delete(item.id);
