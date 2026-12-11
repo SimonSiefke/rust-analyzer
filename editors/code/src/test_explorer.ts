@@ -28,6 +28,7 @@ export const prepareTestExplorer = (
     client: lc.LanguageClient,
 ) => {
     let currentTestRun: vscode.TestRun | undefined;
+    let disposed = false;
     const { idToTestMap, fileToTestMap, idToRunnableMap } = state;
 
     const runProfile = testController.createRunProfile(
@@ -36,9 +37,12 @@ export const prepareTestExplorer = (
         async (request: vscode.TestRunRequest, cancelToken: vscode.CancellationToken) => {
             if (currentTestRun) {
                 await client.sendNotification(ra.abortRunTest);
-                while (currentTestRun) {
+                while (currentTestRun && !disposed) {
                     await new Promise((resolve) => setTimeout(resolve, 1));
                 }
+            }
+            if (disposed) {
+                return;
             }
 
             currentTestRun = testController.createTestRun(request);
@@ -82,6 +86,7 @@ export const prepareTestExplorer = (
     // The server can no longer end a run that is still in progress.
     ctx.pushClientCleanup({
         dispose: () => {
+            disposed = true;
             currentTestRun?.end();
             currentTestRun = undefined;
         },
@@ -114,6 +119,12 @@ export const prepareTestExplorer = (
         if (oldTest) {
             if (oldTest.uri?.toString() === uri?.toString()) {
                 oldTest.range = range;
+                // A new server can report different arguments for the same test.
+                if (item.runnable) {
+                    idToRunnableMap.set(item.id, item.runnable);
+                } else {
+                    idToRunnableMap.delete(item.id);
+                }
                 return;
             }
             deleteTest(oldTest, parentList);

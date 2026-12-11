@@ -13,6 +13,8 @@ type NotificationHandler = (params: unknown) => void;
 function createFakeClient() {
     const handlers = new Map<string, NotificationHandler>();
     const client = {
+        sendNotification: async () => {},
+        sendRequest: async () => {},
         onNotification(type: { method: string }, handler: NotificationHandler) {
             handlers.set(type.method, handler);
             return { dispose: () => handlers.delete(type.method) };
@@ -66,6 +68,48 @@ export async function getTests(ctx: Context) {
             );
         });
 
+        suite.addTest("ends the test run with the client", async () => {
+            type RunHandler = (request: unknown, token: unknown) => Promise<void>;
+            const runHandlers: RunHandler[] = [];
+            const runs: { ended: number }[] = [];
+            const testController = {
+                createRunProfile(_label: string, _kind: unknown, runHandler: RunHandler) {
+                    runHandlers.push(runHandler);
+                    return { dispose() {} };
+                },
+                createTestRun() {
+                    const run = {
+                        ended: 0,
+                        end() {
+                            run.ended++;
+                        },
+                    };
+                    runs.push(run);
+                    return run;
+                },
+            } as unknown as vscode.TestController;
+            const { ctx: raCtx, disposeClient } = createCtx();
+            const request = { include: undefined, exclude: undefined };
+            const token = { onCancellationRequested: () => ({ dispose() {} }) };
+
+            prepareTestExplorer(
+                raCtx,
+                testController,
+                createTestExplorerState(),
+                createFakeClient().client,
+            );
+            const run = runHandlers[0]!;
+            // The server has not ended the first run yet, so the second one waits for it.
+            await run(request, token);
+            const waiting = run(request, token);
+            await disposeClient();
+            await waiting;
+
+            // The waiting run does not start, and the first one is ended once.
+            assert.equal(runs.length, 1);
+            assert.equal(runs[0]!.ended, 1);
+        });
+
         suite.addTest("keeps the discovered tests across server restarts", async () => {
             const testController = vscode.tests.createTestController(
                 "rustAnalyzerTestExplorerTest",
@@ -74,9 +118,8 @@ export async function getTests(ctx: Context) {
             const state = createTestExplorerState();
             const { ctx: raCtx, disposeClient } = createCtx();
             const file = { uri: "file:///project/src/lib.rs" };
-            const runnable = { label: "test t1" } as unknown as ra.Runnable;
             // The server reports the crate first, then the tests of the file.
-            const discovered: ra.DiscoverTestResults = {
+            const discover = (runnable: ra.Runnable): ra.DiscoverTestResults => ({
                 tests: [
                     { id: "crate", label: "crate", kind: "package", canResolveChildren: true },
                     {
@@ -91,25 +134,27 @@ export async function getTests(ctx: Context) {
                 ],
                 scope: undefined,
                 scopeFile: [file],
-            };
+            });
+            const firstRunnable = { label: "test t1" } as unknown as ra.Runnable;
+            const secondRunnable = { label: "test t1 --features new" } as unknown as ra.Runnable;
 
             try {
                 const first = createFakeClient();
                 prepareTestExplorer(raCtx, testController, state, first.client);
-                first.handlers.get(ra.discoveredTests.method)!(discovered);
+                first.handlers.get(ra.discoveredTests.method)!(discover(firstRunnable));
                 await disposeClient();
 
                 // The test items stay in the controller, so the new client must still find them.
                 const second = createFakeClient();
                 prepareTestExplorer(raCtx, testController, state, second.client);
-                second.handlers.get(ra.discoveredTests.method)!(discovered);
+                second.handlers.get(ra.discoveredTests.method)!(discover(secondRunnable));
 
                 assert.equal(
                     state.idToTestMap.get("crate::t1"),
                     testController.items.get("crate")!.children.get("crate::t1"),
                 );
-                // The Debug profile looks up the runnable here.
-                assert.equal(state.idToRunnableMap.get("crate::t1"), runnable);
+                // The Debug profile looks up the runnable here, with the new server's arguments.
+                assert.equal(state.idToRunnableMap.get("crate::t1"), secondRunnable);
             } finally {
                 await disposeClient();
                 testController.dispose();
