@@ -57,7 +57,7 @@ export function analyzerStatus(ctx: CtxInit): Cmd {
         }
     })();
 
-    ctx.pushExtCleanup(
+    ctx.pushCommandCleanup(
         vscode.workspace.registerTextDocumentContentProvider("rust-analyzer-status", tdcp),
     );
 
@@ -622,15 +622,11 @@ function viewFileUsingTextDocumentContentProvider(
         readonly uri = vscode.Uri.parse(uri);
         readonly eventEmitter = new vscode.EventEmitter<vscode.Uri>();
         constructor() {
-            vscode.workspace.onDidChangeTextDocument(
-                this.onDidChangeTextDocument,
-                this,
-                ctx.subscriptions,
+            ctx.pushCommandCleanup(
+                vscode.workspace.onDidChangeTextDocument(this.onDidChangeTextDocument, this),
             );
-            vscode.window.onDidChangeActiveTextEditor(
-                this.onDidChangeActiveTextEditor,
-                this,
-                ctx.subscriptions,
+            ctx.pushCommandCleanup(
+                vscode.window.onDidChangeActiveTextEditor(this.onDidChangeActiveTextEditor, this),
             );
         }
 
@@ -670,7 +666,7 @@ function viewFileUsingTextDocumentContentProvider(
         }
     })();
 
-    ctx.pushExtCleanup(vscode.workspace.registerTextDocumentContentProvider(scheme, tdcp));
+    ctx.pushCommandCleanup(vscode.workspace.registerTextDocumentContentProvider(scheme, tdcp));
 
     return async () => {
         const document = await vscode.workspace.openTextDocument(tdcp.uri);
@@ -727,15 +723,11 @@ export function viewFileText(ctx: CtxInit): Cmd {
         readonly uri = vscode.Uri.parse("rust-analyzer-file-text://viewFileText/file.rs");
         readonly eventEmitter = new vscode.EventEmitter<vscode.Uri>();
         constructor() {
-            vscode.workspace.onDidChangeTextDocument(
-                this.onDidChangeTextDocument,
-                this,
-                ctx.subscriptions,
+            ctx.pushCommandCleanup(
+                vscode.workspace.onDidChangeTextDocument(this.onDidChangeTextDocument, this),
             );
-            vscode.window.onDidChangeActiveTextEditor(
-                this.onDidChangeActiveTextEditor,
-                this,
-                ctx.subscriptions,
+            ctx.pushCommandCleanup(
+                vscode.window.onDidChangeActiveTextEditor(this.onDidChangeActiveTextEditor, this),
             );
         }
 
@@ -772,7 +764,7 @@ export function viewFileText(ctx: CtxInit): Cmd {
         }
     })();
 
-    ctx.pushExtCleanup(
+    ctx.pushCommandCleanup(
         vscode.workspace.registerTextDocumentContentProvider("rust-analyzer-file-text", tdcp),
     );
 
@@ -791,15 +783,11 @@ export function viewItemTree(ctx: CtxInit): Cmd {
         readonly uri = vscode.Uri.parse("rust-analyzer-item-tree://viewItemTree/itemtree.rs");
         readonly eventEmitter = new vscode.EventEmitter<vscode.Uri>();
         constructor() {
-            vscode.workspace.onDidChangeTextDocument(
-                this.onDidChangeTextDocument,
-                this,
-                ctx.subscriptions,
+            ctx.pushCommandCleanup(
+                vscode.workspace.onDidChangeTextDocument(this.onDidChangeTextDocument, this),
             );
-            vscode.window.onDidChangeActiveTextEditor(
-                this.onDidChangeActiveTextEditor,
-                this,
-                ctx.subscriptions,
+            ctx.pushCommandCleanup(
+                vscode.window.onDidChangeActiveTextEditor(this.onDidChangeActiveTextEditor, this),
             );
         }
 
@@ -838,7 +826,7 @@ export function viewItemTree(ctx: CtxInit): Cmd {
         }
     })();
 
-    ctx.pushExtCleanup(
+    ctx.pushCommandCleanup(
         vscode.workspace.registerTextDocumentContentProvider("rust-analyzer-item-tree", tdcp),
     );
 
@@ -951,7 +939,7 @@ export function expandMacro(ctx: CtxInit): Cmd {
         }
     })();
 
-    ctx.pushExtCleanup(
+    ctx.pushCommandCleanup(
         vscode.workspace.registerTextDocumentContentProvider("rust-analyzer-expand-macro", tdcp),
     );
 

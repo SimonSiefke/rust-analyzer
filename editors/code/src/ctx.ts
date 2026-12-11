@@ -584,6 +584,11 @@ export class Ctx implements RustAnalyzerExtensionApi {
     pushClientCleanup(d: Disposable) {
         this.clientSubscriptions.push(d);
     }
+
+    // For resources created by command factories: removed when the commands are registered again.
+    pushCommandCleanup(d: Disposable) {
+        this.commandDisposables.push(d);
+    }
 }
 
 export interface Disposable {
