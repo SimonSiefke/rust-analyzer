@@ -5,15 +5,30 @@ import * as ra from "./lsp_ext";
 import type { Ctx } from "./ctx";
 import { startDebugSession } from "./debug";
 
+/**
+ * Maps from the test items to their data. The test items stay in the controller when the server
+ * restarts, so these maps must live as long as the controller too.
+ */
+export type TestExplorerState = {
+    readonly idToTestMap: Map<string, vscode.TestItem>;
+    readonly fileToTestMap: Map<string, vscode.TestItem[]>;
+    readonly idToRunnableMap: Map<string, ra.Runnable>;
+};
+
+export const createTestExplorerState = (): TestExplorerState => ({
+    idToTestMap: new Map(),
+    fileToTestMap: new Map(),
+    idToRunnableMap: new Map(),
+});
+
 export const prepareTestExplorer = (
     ctx: Ctx,
     testController: vscode.TestController,
+    state: TestExplorerState,
     client: lc.LanguageClient,
 ) => {
     let currentTestRun: vscode.TestRun | undefined;
-    let idToTestMap: Map<string, vscode.TestItem> = new Map();
-    const fileToTestMap: Map<string, vscode.TestItem[]> = new Map();
-    const idToRunnableMap: Map<string, ra.Runnable> = new Map();
+    const { idToTestMap, fileToTestMap, idToRunnableMap } = state;
 
     const runProfile = testController.createRunProfile(
         "Run Tests",
@@ -64,6 +79,13 @@ export const prepareTestExplorer = (
     // client: remove them with the client so that a restart does not add duplicates.
     ctx.pushClientCleanup(runProfile);
     ctx.pushClientCleanup(debugProfile);
+    // The server can no longer end a run that is still in progress.
+    ctx.pushClientCleanup({
+        dispose: () => {
+            currentTestRun?.end();
+            currentTestRun = undefined;
+        },
+    });
 
     const deleteTest = (item: vscode.TestItem, parentList: vscode.TestItemCollection) => {
         parentList.delete(item.id);
@@ -211,7 +233,9 @@ export const prepareTestExplorer = (
         testController.items.forEach((t) => {
             testController.items.delete(t.id);
         });
-        idToTestMap = new Map();
+        idToTestMap.clear();
+        fileToTestMap.clear();
+        idToRunnableMap.clear();
         await testController.resolveHandler!(undefined);
     };
 };

@@ -24,7 +24,11 @@ import { SyntaxTreeProvider, type SyntaxElement } from "./syntax_tree_provider";
 import { execRevealDependency } from "./commands";
 import { PersistentState } from "./persistent_state";
 import { bootstrap } from "./bootstrap";
-import { prepareTestExplorer } from "./test_explorer";
+import {
+    createTestExplorerState,
+    prepareTestExplorer,
+    type TestExplorerState,
+} from "./test_explorer";
 import { spawn } from "node:child_process";
 import { text } from "node:stream/consumers";
 import type { RustAnalyzerExtensionApi } from "./main";
@@ -72,6 +76,7 @@ export class Ctx implements RustAnalyzerExtensionApi {
     private _serverPath: string | undefined;
     private traceOutputChannel: vscode.OutputChannel | undefined;
     private testController: vscode.TestController | undefined;
+    private readonly testExplorerState: TestExplorerState = createTestExplorerState();
     private outputChannel: vscode.OutputChannel | undefined;
     private clientSubscriptions: Disposable[];
     private state: PersistentState;
@@ -294,7 +299,7 @@ export class Ctx implements RustAnalyzerExtensionApi {
         this.updateCommands();
 
         if (this.testController) {
-            prepareTestExplorer(this, this.testController, client);
+            prepareTestExplorer(this, this.testController, this.testExplorerState, client);
         }
         if (this.config.showDependenciesExplorer) {
             this.prepareTreeDependenciesView(client);
