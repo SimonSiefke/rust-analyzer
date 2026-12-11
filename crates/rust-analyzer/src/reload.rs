@@ -44,6 +44,10 @@ use crate::{
 };
 use tracing::{debug, info};
 
+// The two ids that the `workspace/didChangeWatchedFiles` registration alternates between.
+const WATCHED_FILES_ID: &str = "workspace/didChangeWatchedFiles";
+const WATCHED_FILES_ID_ALT: &str = "workspace/didChangeWatchedFiles/2";
+
 #[derive(Debug)]
 pub(crate) enum ProjectWorkspaceProgress {
     Begin,
@@ -464,6 +468,53 @@ impl GlobalState {
         });
     }
 
+    /// Replaces the client's `workspace/didChangeWatchedFiles` registration.
+    fn register_watched_files(
+        &mut self,
+        registration_options: lsp_types::DidChangeWatchedFilesRegistrationOptions,
+    ) {
+        let method =
+            <lsp_types::DidChangeWatchedFilesNotification as lsp_types::Notification>::METHOD;
+        let previous = self.watched_files_registration.take().map(|(id, _)| id);
+        // Registering the same id again does not replace the previous registration in every
+        // client: vscode-languageclient before 11.0.0 keeps the old file watchers running and
+        // never disposes them. So register under the other of two ids and then remove the
+        // previous registration. The requests use different ids, so a client may handle them
+        // in either order.
+        //
+        // Eglot replaces a registration with the same id itself and limits the number of
+        // watches across all registrations, so there both registrations must not exist at
+        // the same time: keep the id.
+        let id = match previous {
+            Some(previous) if self.config.client_is_eglot() => previous,
+            Some(WATCHED_FILES_ID) => WATCHED_FILES_ID_ALT,
+            _ => WATCHED_FILES_ID,
+        };
+        let registration = lsp_types::Registration {
+            id: id.to_owned(),
+            method: method.to_string(),
+            register_options: Some(serde_json::to_value(&registration_options).unwrap()),
+        };
+        self.send_request::<lsp_types::RegistrationRequest>(
+            lsp_types::RegistrationParams { registrations: vec![registration] },
+            |_, _| (),
+        );
+        if let Some(previous) = previous
+            && previous != id
+        {
+            self.send_request::<lsp_types::UnregistrationRequest>(
+                lsp_types::UnregistrationParams {
+                    unregisterations: vec![lsp_types::Unregistration {
+                        id: previous.to_owned(),
+                        method: method.to_string(),
+                    }],
+                },
+                |_, _| (),
+            );
+        }
+        self.watched_files_registration = Some((id, registration_options));
+    }
+
     pub(crate) fn switch_workspaces(&mut self, cause: Cause) -> Option<Duration> {
         let _p = tracing::info_span!("GlobalState::switch_workspaces").entered();
         tracing::info!(%cause, "will switch workspaces");
@@ -641,15 +692,13 @@ impl GlobalState {
 
             let registration_options =
                 lsp_types::DidChangeWatchedFilesRegistrationOptions { watchers };
-            let registration = lsp_types::Registration {
-                id: "workspace/didChangeWatchedFiles".to_owned(),
-                method: "workspace/didChangeWatchedFiles".to_owned(),
-                register_options: Some(serde_json::to_value(registration_options).unwrap()),
-            };
-            self.send_request::<lsp_types::RegistrationRequest>(
-                lsp_types::RegistrationParams { registrations: vec![registration] },
-                |_, _| (),
-            );
+            let unchanged = self
+                .watched_files_registration
+                .as_ref()
+                .is_some_and(|(_, options)| *options == registration_options);
+            if !unchanged {
+                self.register_watched_files(registration_options);
+            }
         }
 
         let files_config = self.config.files();
