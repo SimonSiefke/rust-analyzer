@@ -5,25 +5,44 @@ import * as ra from "./lsp_ext";
 import type { Ctx } from "./ctx";
 import { startDebugSession } from "./debug";
 
+/**
+ * Maps from the test items to their data. The test items stay in the controller when the server
+ * restarts, so these maps must live as long as the controller too.
+ */
+export type TestExplorerState = {
+    readonly idToTestMap: Map<string, vscode.TestItem>;
+    readonly fileToTestMap: Map<string, vscode.TestItem[]>;
+    readonly idToRunnableMap: Map<string, ra.Runnable>;
+};
+
+export const createTestExplorerState = (): TestExplorerState => ({
+    idToTestMap: new Map(),
+    fileToTestMap: new Map(),
+    idToRunnableMap: new Map(),
+});
+
 export const prepareTestExplorer = (
     ctx: Ctx,
     testController: vscode.TestController,
+    state: TestExplorerState,
     client: lc.LanguageClient,
 ) => {
     let currentTestRun: vscode.TestRun | undefined;
-    let idToTestMap: Map<string, vscode.TestItem> = new Map();
-    const fileToTestMap: Map<string, vscode.TestItem[]> = new Map();
-    const idToRunnableMap: Map<string, ra.Runnable> = new Map();
+    let disposed = false;
+    const { idToTestMap, fileToTestMap, idToRunnableMap } = state;
 
-    testController.createRunProfile(
+    const runProfile = testController.createRunProfile(
         "Run Tests",
         vscode.TestRunProfileKind.Run,
         async (request: vscode.TestRunRequest, cancelToken: vscode.CancellationToken) => {
             if (currentTestRun) {
                 await client.sendNotification(ra.abortRunTest);
-                while (currentTestRun) {
+                while (currentTestRun && !disposed) {
                     await new Promise((resolve) => setTimeout(resolve, 1));
                 }
+            }
+            if (disposed) {
+                return;
             }
 
             currentTestRun = testController.createTestRun(request);
@@ -39,7 +58,7 @@ export const prepareTestExplorer = (
         false,
     );
 
-    testController.createRunProfile(
+    const debugProfile = testController.createRunProfile(
         "Debug Tests",
         vscode.TestRunProfileKind.Debug,
         async (request: vscode.TestRunRequest) => {
@@ -59,6 +78,19 @@ export const prepareTestExplorer = (
         undefined,
         false,
     );
+
+    // The test controller lives as long as the extension, but these profiles capture this
+    // client: remove them with the client so that a restart does not add duplicates.
+    ctx.pushClientCleanup(runProfile);
+    ctx.pushClientCleanup(debugProfile);
+    // The server can no longer end a run that is still in progress.
+    ctx.pushClientCleanup({
+        dispose: () => {
+            disposed = true;
+            currentTestRun?.end();
+            currentTestRun = undefined;
+        },
+    });
 
     const deleteTest = (item: vscode.TestItem, parentList: vscode.TestItemCollection) => {
         parentList.delete(item.id);
@@ -87,6 +119,12 @@ export const prepareTestExplorer = (
         if (oldTest) {
             if (oldTest.uri?.toString() === uri?.toString()) {
                 oldTest.range = range;
+                // A new server can report different arguments for the same test.
+                if (item.runnable) {
+                    idToRunnableMap.set(item.id, item.runnable);
+                } else {
+                    idToRunnableMap.delete(item.id);
+                }
                 return;
             }
             deleteTest(oldTest, parentList);
@@ -206,7 +244,9 @@ export const prepareTestExplorer = (
         testController.items.forEach((t) => {
             testController.items.delete(t.id);
         });
-        idToTestMap = new Map();
+        idToTestMap.clear();
+        fileToTestMap.clear();
+        idToRunnableMap.clear();
         await testController.resolveHandler!(undefined);
     };
 };
