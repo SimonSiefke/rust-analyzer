@@ -272,7 +272,9 @@ pub fn foo() {}
             }
         }
     }))
-    .server()
+    // The watchers include the user config directory, which other tests change while they hold
+    // the lock.
+    .server_with_lock(true)
     .wait_until_workspace_is_loaded();
 
     assert_eq!(

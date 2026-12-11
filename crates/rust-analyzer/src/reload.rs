@@ -499,7 +499,9 @@ impl GlobalState {
             lsp_types::RegistrationParams { registrations: vec![registration] },
             |_, _| (),
         );
-        if let Some(previous) = previous.filter(|&previous| previous != id) {
+        if let Some(previous) = previous
+            && previous != id
+        {
             self.send_request::<lsp_types::UnregistrationRequest>(
                 lsp_types::UnregistrationParams {
                     unregisterations: vec![lsp_types::Unregistration {
