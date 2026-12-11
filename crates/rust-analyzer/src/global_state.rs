@@ -146,9 +146,10 @@ pub(crate) struct GlobalState {
     // as that handle's lifetime is the same as `GlobalState` itself.
     pub(crate) vfs_span: Option<tracing::span::EnteredSpan>,
     pub(crate) wants_to_switch: Option<Cause>,
-    /// The id of the last `workspace/didChangeWatchedFiles` registration that was sent and has
-    /// not been unregistered.
-    pub(crate) watched_files_registration: Option<&'static str>,
+    /// The id and options of the last `workspace/didChangeWatchedFiles` registration that was
+    /// sent and has not been unregistered.
+    pub(crate) watched_files_registration:
+        Option<(&'static str, lsp_types::DidChangeWatchedFilesRegistrationOptions)>,
 
     /// `workspaces` field stores the data we actually use, while the `OpQueue`
     /// stores the result of the last fetch.

@@ -25,16 +25,19 @@ use ide_db::FxHashMap;
 use lsp_types::{
     CodeActionContext, CodeActionParams, CodeActionRequest, CompletionParams, CompletionRequest,
     DidChangeTextDocumentNotification, DidChangeTextDocumentParams,
+    DidChangeWatchedFilesNotification, DidChangeWatchedFilesParams,
     DidOpenTextDocumentNotification, DidOpenTextDocumentParams, DocumentFormattingParams,
     DocumentFormattingRequest, DocumentRangeFormattingParams, DocumentRangeFormattingRequest,
-    FileRename, FormattingOptions, HoverParams, HoverRequest, InlayHint, InlayHintParams,
-    InlayHintRequest, InlayHintResolveRequest, Label, LanguageKind, PartialResultParams, Position,
-    Range, RenameFilesParams, SemanticTokensDeltaParams, SemanticTokensDeltaRequest,
-    SemanticTokensParams, SemanticTokensRequest, TextDocumentContentChangeEvent,
-    TextDocumentContentChangeWholeDocument, TextDocumentItem, TextDocumentPositionParams,
-    TypeDefinitionParams, TypeDefinitionRequest, Uri, VersionedTextDocumentIdentifier,
-    WillRenameFilesRequest, WorkDoneProgressParams, WorkspaceSymbolRequest,
+    FileChangeType, FileEvent, FileRename, FormattingOptions, HoverParams, HoverRequest, InlayHint,
+    InlayHintParams, InlayHintRequest, InlayHintResolveRequest, Label, LanguageKind,
+    PartialResultParams, Position, Range, RenameFilesParams, SemanticTokensDeltaParams,
+    SemanticTokensDeltaRequest, SemanticTokensParams, SemanticTokensRequest,
+    TextDocumentContentChangeEvent, TextDocumentContentChangeWholeDocument, TextDocumentItem,
+    TextDocumentPositionParams, TypeDefinitionParams, TypeDefinitionRequest, Uri,
+    VersionedTextDocumentIdentifier, WillRenameFilesRequest, WorkDoneProgressParams,
+    WorkspaceSymbolRequest,
 };
+use paths::Utf8Path;
 use rust_analyzer::lsp::ext::{OnEnterRequest, RunnablesParams, RunnablesRequest};
 use serde_json::json;
 use stdx::format_to_acc;
@@ -42,7 +45,7 @@ use stdx::format_to_acc;
 use test_utils::skip_slow_tests;
 use testdir::TestDir;
 
-use crate::support::{Project, project};
+use crate::support::{Project, Server, project};
 
 #[test]
 fn completes_items_from_standard_library() {
@@ -221,8 +224,31 @@ use dependency2::Spam;
     assert!(res.to_string().contains("SpecialHashMap"));
 }
 
+const REGISTER: &str = "client/registerCapability";
+const UNREGISTER: &str = "client/unregisterCapability";
+
+/// The `workspace/didChangeWatchedFiles` registrations and unregistrations that the server
+/// has sent, in order, as `(request method, registration id)`.
+fn watched_files_requests(server: &Server) -> Vec<(String, String)> {
+    server.requests_from_server().iter().filter_map(watched_files_request).collect()
+}
+
+fn watched_files_request(req: &lsp_server::Request) -> Option<(String, String)> {
+    let key = match req.method.as_str() {
+        REGISTER => "registrations",
+        UNREGISTER => "unregisterations",
+        _ => return None,
+    };
+    let entries = req.params[key].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    if entries[0]["method"] != "workspace/didChangeWatchedFiles" {
+        return None;
+    }
+    Some((req.method.clone(), entries[0]["id"].as_str().unwrap().to_owned()))
+}
+
 #[test]
-fn reregistering_watched_files_replaces_the_previous_registration() {
+fn watched_files_are_not_registered_again_when_unchanged() {
     if skip_slow_tests() {
         return;
     }
@@ -249,35 +275,95 @@ pub fn foo() {}
     .server()
     .wait_until_workspace_is_loaded();
 
-    // Each registration after the first uses the other id, and only then is the previous one
-    // removed, so the client is never left without watchers whatever order it handles them in.
-    let method = "workspace/didChangeWatchedFiles";
-    let requests: Vec<(String, String)> = server
-        .requests_from_server()
-        .into_iter()
-        .filter_map(|req| {
-            let key = match req.method.as_str() {
-                "client/registerCapability" => "registrations",
-                "client/unregisterCapability" => "unregisterations",
-                _ => return None,
-            };
-            let entries = req.params[key].as_array().unwrap();
-            assert_eq!(entries.len(), 1);
-            (entries[0]["method"] == method)
-                .then(|| (req.method.clone(), entries[0]["id"].as_str().unwrap().to_owned()))
-        })
-        .collect();
-    let registrations =
-        requests.iter().filter(|(kind, _)| kind == "client/registerCapability").count();
-    assert!(registrations > 1, "expected the workspace to be switched more than once");
+    assert_eq!(
+        watched_files_requests(&server),
+        [(REGISTER.to_owned(), "workspace/didChangeWatchedFiles".to_owned())]
+    );
+}
 
-    let ids = ["workspace/didChangeWatchedFiles", "workspace/didChangeWatchedFiles/2"];
-    let mut expected = vec![("client/registerCapability".to_owned(), ids[0].to_owned())];
-    for i in 1..registrations {
-        expected.push(("client/registerCapability".to_owned(), ids[i % 2].to_owned()));
-        expected.push(("client/unregisterCapability".to_owned(), ids[(i - 1) % 2].to_owned()));
+/// Adds two members to a workspace one after the other, which changes the watched files each time.
+fn add_workspace_members(project: Project<'_>, root: &Utf8Path) -> Server {
+    let server = project.server().wait_until_workspace_is_loaded();
+    let mut members = vec!["a"];
+    for (member, registrations) in [("b", 2), ("c", 3)] {
+        members.push(member);
+        std::fs::create_dir_all(root.join(member).join("src")).unwrap();
+        std::fs::write(
+            root.join(member).join("Cargo.toml"),
+            format!("[package]\nname = \"{member}\"\nversion = \"0.0.0\"\n"),
+        )
+        .unwrap();
+        std::fs::write(root.join(member).join("src/lib.rs"), "").unwrap();
+        std::fs::write(root.join("Cargo.toml"), format!("[workspace]\nmembers = {members:?}\n"))
+            .unwrap();
+        server.notification::<DidChangeWatchedFilesNotification>(DidChangeWatchedFilesParams {
+            changes: vec![FileEvent::new(
+                Uri::from_file_path(root.join("Cargo.toml")).unwrap(),
+                FileChangeType::Changed,
+            )],
+        });
+        server.wait_for_requests(registrations, &|req| {
+            watched_files_request(req).is_some_and(|(method, _)| method == REGISTER)
+        });
     }
-    assert_eq!(requests, expected);
+    server
+}
+
+const WORKSPACE_WITH_ONE_MEMBER: &str = r#"
+//- /Cargo.toml
+[workspace]
+members = ["a"]
+
+//- /a/Cargo.toml
+[package]
+name = "a"
+version = "0.0.0"
+
+//- /a/src/lib.rs
+pub fn a() {}
+"#;
+
+#[test]
+fn changed_watched_files_replace_the_previous_registration() {
+    if skip_slow_tests() {
+        return;
+    }
+
+    let tmp_dir = TestDir::new();
+    let root = tmp_dir.path().to_owned();
+    let server = add_workspace_members(
+        Project::with_fixture(WORKSPACE_WITH_ONE_MEMBER).tmp_dir(tmp_dir),
+        &root,
+    );
+
+    // Each registration uses the other id and only then is the previous one removed, so a client
+    // may handle them in either order.
+    let [a, b] = ["workspace/didChangeWatchedFiles", "workspace/didChangeWatchedFiles/2"];
+    let register = |id: &str| (REGISTER.to_owned(), id.to_owned());
+    let unregister = |id: &str| (UNREGISTER.to_owned(), id.to_owned());
+    // The unregistration is sent right after the registration, so it has arrived by now.
+    server.wait_for_requests(5, &|req| watched_files_request(req).is_some());
+    assert_eq!(
+        watched_files_requests(&server),
+        [register(a), register(b), unregister(a), register(a), unregister(b)]
+    );
+}
+
+#[test]
+fn changed_watched_files_keep_the_registration_id_in_eglot() {
+    if skip_slow_tests() {
+        return;
+    }
+
+    let tmp_dir = TestDir::new();
+    let root = tmp_dir.path().to_owned();
+    let project =
+        Project::with_fixture(WORKSPACE_WITH_ONE_MEMBER).tmp_dir(tmp_dir).with_client_name("Eglot");
+    let server = add_workspace_members(project, &root);
+
+    // Eglot replaces a registration with the same id itself.
+    let register = (REGISTER.to_owned(), "workspace/didChangeWatchedFiles".to_owned());
+    assert_eq!(watched_files_requests(&server), [register.clone(), register.clone(), register]);
 }
 
 #[test]

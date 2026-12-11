@@ -32,6 +32,7 @@ pub(crate) struct Project<'a> {
     roots: Vec<Utf8PathBuf>,
     config: serde_json::Value,
     root_dir_contains_symlink: bool,
+    client_name: Option<&'static str>,
 }
 
 impl Project<'_> {
@@ -56,6 +57,7 @@ impl Project<'_> {
                 }
             }),
             root_dir_contains_symlink: false,
+            client_name: None,
         }
     }
 
@@ -71,6 +73,11 @@ impl Project<'_> {
 
     pub(crate) fn with_root_dir_contains_symlink(mut self) -> Self {
         self.root_dir_contains_symlink = true;
+        self
+    }
+
+    pub(crate) fn with_client_name(mut self, name: &'static str) -> Self {
+        self.client_name = Some(name);
         self
     }
 
@@ -271,7 +278,8 @@ impl Project<'_> {
                 ..Default::default()
             },
             roots,
-            None,
+            self.client_name
+                .map(|name| lsp_types::ClientInfo { name: name.to_owned(), version: None }),
         );
         let mut change = ConfigChange::default();
 
@@ -493,6 +501,12 @@ impl Server {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Waits until the test client has received `n` requests that match `cond` in total.
+    pub(crate) fn wait_for_requests(&self, n: usize, cond: &dyn Fn(&lsp_server::Request) -> bool) {
+        self.wait_for_message_cond(n, &|msg| matches!(msg, Message::Request(req) if cond(req)))
+            .unwrap_or_else(|Timeout| panic!("timeout while waiting for {n} requests"));
     }
 
     fn wait_for_message_cond(

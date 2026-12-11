@@ -2819,6 +2819,10 @@ impl Config {
     pub fn client_is_neovim(&self) -> bool {
         self.client_info.as_ref().map(|it| it.name == "Neovim").unwrap_or_default()
     }
+
+    pub fn client_is_eglot(&self) -> bool {
+        self.client_info.as_ref().map(|it| it.name == "Eglot").unwrap_or_default()
+    }
 }
 // Deserialization definitions
 
